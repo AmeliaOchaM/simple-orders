@@ -3,7 +3,15 @@
   "version": "1.0.0",
   "description": "Pencatatan pesanan kantin dengan AWS Lambda Function URL dan DynamoDB",
   "private": true,
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.0.0",
+    "@aws-sdk/lib-dynamodb": "^3.0.0"
   }
 }

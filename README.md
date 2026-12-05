@@ -8,6 +8,11 @@ Repositori: https://github.com/AmeliaOchaM/simple-orders
 
 ## 1. Diagram arsitektur akhir (as-built)
 
+![Arsitektur Simple Orders](docs/diagrams/arsitektur.png)
+
+<details>
+<summary>Versi Mermaid (teks)</summary>
+
 ```mermaid
 flowchart LR
   P(["Pembeli<br/>(browser / curl)"])
@@ -33,6 +38,8 @@ flowchart LR
   CFN -. "D2. membuat OrdersFn & URL" .-> FN
   CS -. "D3. update-function-code,<br/>invoke setupDatabase / deleteDatabase" .-> FN
 ```
+
+</details>
 
 *Gambar 1. Arsitektur Simple Orders yang benar-benar ter-deploy. Garis tegas adalah alur permintaan pengguna (1 → 2 → 3 → 4), sedangkan garis putus-putus adalah proses deploy/cleanup dan izin.*
 
@@ -218,7 +225,25 @@ tests/orders.test.js        unit test (node:test + DynamoDB tiruan)
 docs/deployment-plan.md     rencana deploy, verifikasi, rollback, persistensi
 docs/testing-evidence.md    daftar bukti pengujian (screenshot dan output)
 docs/demo-script.md         naskah video demo 3-5 menit
+docs/diagrams/arsitektur.png  diagram arsitektur as-built
+docs/evidence/              screenshot bukti pengujian
+package.json                metadata, skrip npm test, daftar dependensi
+package-lock.json           versi dependensi yang terkunci
+.nvmrc                      versi Node.js (22)
+.env.example                contoh isi .env (file asli dibuat deploy.sh, tidak di-commit)
+.gitignore                  mengecualikan .env, node_modules/, build/, out/
 ```
+
+## Dependensi
+
+| Dependensi | Versi | Keterangan |
+|---|---|---|
+| Node.js | 22 (`.nvmrc`, `engines`) | Runtime Lambda `nodejs22.x` |
+| `@aws-sdk/client-dynamodb` | ^3 | Sudah tersedia di runtime Lambda, tidak ikut di-zip |
+| `@aws-sdk/lib-dynamodb` | ^3 | Sudah tersedia di runtime Lambda, tidak ikut di-zip |
+| AWS CLI, `zip`, `openssl`, `curl` | bawaan CloudShell | Dipakai oleh skrip di `scripts/` |
+
+Tidak ada framework atau library lain. Unit test memakai `node:test` bawaan Node.js.
 
 ## Tes lokal
 

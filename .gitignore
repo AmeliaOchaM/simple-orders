@@ -1,6 +1,5 @@
-# Python
-__pycache__/
-.pytest_cache/
+# Dependensi (AWS SDK v3 sudah tersedia di runtime Lambda Node.js 22)
+node_modules/
 
 # File build
 build/
