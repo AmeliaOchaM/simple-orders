@@ -1,89 +1,165 @@
 # Simple Orders
 
-Aplikasi web sederhana untuk mencatat pesanan kantin. Pembeli membuat pesanan, mengeceknya dengan ID, menandainya diterima, atau membatalkannya. Dibuat untuk AWS Academy Sandbox dengan Node.js 22, tanpa framework dan tanpa library tambahan selain AWS SDK v3 (sudah tersedia di runtime Lambda).
+**README + Arsitektur** — Simple Orders, AWS Serverless (Track C) · Amelia Ocha Maharani · Desember 2026
 
-## Arsitektur (as-built)
+Simple Orders adalah aplikasi web sederhana untuk mencatat pesanan kantin. Pembeli bisa membuat pesanan, mengeceknya dengan ID, menandainya diterima, atau membatalkannya. Aplikasi dibangun dengan Node.js 22 tanpa framework dan berjalan di AWS Academy Sandbox (region `us-east-1`).
 
-Diagram ini sesuai dengan yang ter-deploy di AWS Academy Sandbox (region `us-east-1`).
+Repositori: https://github.com/AmeliaOchaM/simple-orders
+
+## 1. Diagram arsitektur akhir (as-built)
 
 ```mermaid
 flowchart LR
-  U["Browser / curl"] -- "HTTPS + header X-Api-Key" --> URL["Lambda Function URL<br/>(auth NONE)"]
-  URL --> FN["Lambda OrdersFn<br/>Node.js 22, role LabRole"]
-  FN -- "PutItem / GetItem<br/>UpdateItem / DeleteItem" --> DB[("DynamoDB<br/>tabel orders")]
-  FN -- "1 baris log per permintaan" --> CW["CloudWatch Logs"]
-  CS["CloudShell<br/>scripts/deploy.sh"] -. "cloudformation deploy" .-> CFN["CloudFormation<br/>stack simple-orders"]
-  CFN -. "membuat" .-> FN
-  CFN -. "membuat" .-> URL
-  CS -. "update-function-code<br/>invoke setupDatabase" .-> FN
+  P(["Pembeli<br/>(browser / curl)"])
+  DEV(["Developer"])
+  subgraph AWS["AWS Cloud · us-east-1 (AWS Academy Sandbox)"]
+    URL["Lambda Function URL<br/>HTTPS, auth NONE<br/>endpoint publik"]
+    FN["AWS Lambda: OrdersFn<br/>Node.js 22, 256 MB<br/>halaman web + API /orders<br/>cek X-Api-Key, validasi"]
+    DB[("Amazon DynamoDB<br/>tabel orders<br/>PK orderId (String)<br/>on-demand")]
+    CW["Amazon CloudWatch<br/>Logs: {method, path, status}<br/>metrik: pemanggilan, error"]
+    IAM["IAM role LabRole<br/>izin ke DynamoDB & CloudWatch"]
+    subgraph DC["Deploy & cleanup (dijalankan tiap sesi)"]
+      CS["AWS CloudShell<br/>scripts/deploy.sh<br/>scripts/teardown.sh"]
+      CFN["AWS CloudFormation<br/>stack simple-orders<br/>OrdersFn, Function URL, 2 izin<br/>parameter KeyPembeli (NoEcho)"]
+    end
+  end
+  P <-- "1. HTTPS + X-Api-Key" --> URL
+  URL <-- "2. event" --> FN
+  FN <-- "3. CRUD item" --> DB
+  FN -- "4. log" --> CW
+  IAM -.-> FN
+  DEV -. "jalankan" .-> CS
+  CS -. "D1. deploy / delete-stack" .-> CFN
+  CFN -. "D2. membuat OrdersFn & URL" .-> FN
+  CS -. "D3. update-function-code,<br/>invoke setupDatabase / deleteDatabase" .-> FN
 ```
 
-- **Satu Lambda (`OrdersFn`)** menyajikan halaman web (`GET /`, `/style.css`, `/app.js`) dan API `/orders`. Tidak perlu S3 atau API Gateway.
-- **Tanpa S3 dan tanpa Custom Resource.** CloudFormation hanya membuat fungsi (kode placeholder), Function URL, dan izin. `deploy.sh` mengunggah kode dengan `aws lambda update-function-code`, lalu membuat tabel dengan memanggil `OrdersFn` langsung (`{"action":"setupDatabase"}`). Cara ini dipakai karena user sandbox tidak boleh `CreateTable`, sedangkan `LabRole` boleh.
-- **Action tabel hanya lewat invoke langsung.** Event yang punya `requestContext` (dari Function URL) selalu diproses sebagai HTTP, jadi action tidak bisa dipicu dari internet.
-- **Autentikasi** memakai header `X-Api-Key` dengan satu kunci pembeli (`KEY_PEMBELI`). Kunci ini dikirim sebagai parameter CloudFormation `NoEcho` dan tidak pernah dicetak ke log. Tidak ada role: siapa pun yang memegang kunci boleh memakai semua rute.
+*Gambar 1. Arsitektur Simple Orders yang benar-benar ter-deploy. Garis tegas adalah alur permintaan pengguna (1 → 2 → 3 → 4), sedangkan garis putus-putus adalah proses deploy/cleanup dan izin.*
 
-## Layanan AWS yang dipakai
+**Cara kerja:**
+
+1. Pembeli membuka Function URL lewat HTTPS. Setiap permintaan ke `/orders` membawa header `X-Api-Key`.
+2. Function URL meneruskan permintaan ke satu fungsi Lambda, **OrdersFn**. Fungsi ini menyajikan halaman web (`/`, `/style.css`, `/app.js`) sekaligus API `/orders`, mengecek kunci, dan memvalidasi input.
+3. OrdersFn membaca dan menulis data pesanan di tabel DynamoDB **orders**.
+4. Setiap permintaan mencatat satu baris log `{method, path, status}` di CloudWatch Logs. Kunci API tidak pernah dicatat.
+
+**Deploy dan cleanup:**
+
+- **D1.** `scripts/deploy.sh` di CloudShell menjalankan CloudFormation (stack `simple-orders`).
+- **D2.** CloudFormation membuat OrdersFn (kode placeholder), Function URL, dan 2 izin. Kunci API dikirim sebagai parameter NoEcho `KeyPembeli`.
+- **D3.** Skrip mengunggah kode asli dengan `update-function-code`, lalu memanggil OrdersFn dengan action `setupDatabase` untuk membuat tabel. Tabel dibuat lewat Lambda karena user sandbox tidak boleh `CreateTable`, sedangkan `LabRole` boleh. `teardown.sh` memakai `deleteDatabase` lalu menghapus stack.
+
+API Gateway dan Cognito tidak tersedia di sandbox. Karena itu endpoint memakai Lambda Function URL, dan akses dijaga dengan satu kunci API pembeli.
+
+## 2. Layanan AWS yang digunakan
 
 | Layanan | Dipakai untuk | Dibuat oleh |
 |---|---|---|
-| AWS Lambda (`OrdersFn`, Node.js 22) | API CRUD dan halaman web | CloudFormation (kode diunggah `deploy.sh`) |
-| Lambda Function URL | Endpoint HTTPS publik | CloudFormation |
-| Amazon DynamoDB (tabel `orders`, on-demand) | Menyimpan pesanan | `deploy.sh` lewat action `setupDatabase` |
-| Amazon CloudWatch Logs dan metrik Lambda | Log tiap permintaan, error, grafik pemanggilan | Otomatis oleh Lambda |
-| AWS CloudFormation (stack `simple-orders`) | Membangun ulang resource di setiap sesi | `deploy.sh` |
-| IAM role `LabRole` | Izin Lambda ke DynamoDB dan CloudWatch | Bawaan sandbox |
-| AWS CloudShell | Tempat menjalankan skrip deploy, tes, dan teardown | Bawaan console |
+| AWS Lambda (`OrdersFn`, Node.js 22, 256 MB) | API CRUD, halaman web, dan action buat/hapus tabel | CloudFormation (kode diunggah `deploy.sh`) |
+| Lambda Function URL (auth NONE) | Endpoint HTTPS publik untuk web dan API | CloudFormation |
+| Amazon DynamoDB (tabel `orders`, on-demand) | Menyimpan data pesanan secara permanen | `deploy.sh` lewat action `setupDatabase` |
+| Amazon CloudWatch (Logs + metrik) | Log tiap permintaan, error, grafik pemanggilan dan durasi | Otomatis oleh Lambda |
+| AWS CloudFormation (stack `simple-orders`) | Membangun ulang resource di setiap sesi sandbox | `deploy.sh` |
+| IAM role `LabRole` | Izin OrdersFn ke DynamoDB dan CloudWatch | Bawaan sandbox |
+| AWS CloudShell | Menjalankan skrip deploy, tes, dan cleanup | Bawaan console |
 
-## API
+## 3. Daftar endpoint API
 
-Semua rute `/orders` wajib memakai header `X-Api-Key`. Balasan berupa JSON, dan error berbentuk `{"error": "pesan"}`.
+Base URL: Function URL dari output stack (contoh saat demo: `https://oh7xwkzhqhjqizqozxmkfsna4a0fyxzx.lambda-url.us-east-1.on.aws`). Semua rute `/orders` wajib memakai header `X-Api-Key`. Balasan berupa JSON, dan error berbentuk `{"error": "pesan"}`.
 
-| Method | Path | Kunci | Sukses |
-|---|---|:-:|---|
-| `POST` | `/orders` | wajib | `201` pesanan baru |
-| `GET` | `/orders/{id}` | wajib | `200` pesanan |
-| `PUT` | `/orders/{id}` | wajib | `200` pesanan setelah diubah (misalnya `{"status":"done"}` = diterima) |
-| `DELETE` | `/orders/{id}` | wajib | `200` `{"message","orderId"}` (pesanan dibatalkan) |
-| `GET` | `/`, `/style.css`, `/app.js` | tidak | halaman web |
+| Method | Path | Kunci | Body | Sukses |
+|---|---|:-:|---|---|
+| `POST` | `/orders` | wajib | `customerName`, `item`, `quantity` | `201` + pesanan baru (status `pending`) |
+| `GET` | `/orders/{id}` | wajib | – | `200` + detail pesanan |
+| `PUT` | `/orders/{id}` | wajib | minimal satu dari `customerName`, `item`, `quantity`, `status` | `200` + pesanan setelah diubah |
+| `DELETE` | `/orders/{id}` | wajib | – | `200` + `{message, orderId}` |
+| `GET` | `/`, `/style.css`, `/app.js` | tidak | – | `200` + halaman web |
 
-Selain rute HTTP, `OrdersFn` menerima dua action lewat `aws lambda invoke` (butuh kredensial AWS): `{"action":"setupDatabase"}` untuk membuat tabel (atau memakai ulang), dan `{"action":"deleteDatabase"}` untuk menghapus tabel.
+**Kode error, diperiksa berurutan:**
 
-Urutan pengecekan:
+| Kode | Arti |
+|---|---|
+| `401` | Kunci API tidak ada atau salah |
+| `404` | Rute tidak ada |
+| `400` | Input salah: JSON rusak, field tidak valid, atau ID bukan UUID |
+| `404` | Pesanan dengan ID tersebut tidak ditemukan |
+| `500` | Error tak terduga (detail hanya ada di log) |
 
-1. `401`: kunci tidak ada atau salah
-2. `404`: rute tidak ada
-3. `400`: input salah (JSON rusak, field tidak valid, ID bukan UUID)
-4. `404`: pesanan tidak ditemukan
-
-Error tak terduga dibalas `500` dengan pesan umum. Detailnya hanya ada di log.
-
-Contoh:
-
-```bash
-source .env
-curl -X POST "$API_URL/orders" -H "X-Api-Key: $KEY_PEMBELI" \
-  -H 'Content-Type: application/json' \
-  -d '{"customerName":"Budi","item":"Nasi goreng","quantity":2}'
-
-curl -X PUT "$API_URL/orders/<orderId>" -H "X-Api-Key: $KEY_PEMBELI" \
-  -H 'Content-Type: application/json' -d '{"status":"done"}'
-```
-
-## Data pesanan
+**Data pesanan:**
 
 | Field | Tipe | Aturan |
 |---|---|---|
 | `orderId` | String (PK) | UUID, dibuat server |
-| `customerName` | String | 1–100 karakter (spasi di awal/akhir dibuang) |
+| `customerName` | String | 1–100 karakter |
 | `item` | String | 1–100 karakter |
-| `quantity` | Number | bilangan bulat > 0 |
-| `status` | String | `pending` atau `done`. Selalu `pending` saat dibuat. |
-| `createdAt` | String | waktu ISO 8601 UTC, dibuat server |
+| `quantity` | Number | Bilangan bulat > 0 |
+| `status` | String | `pending` atau `done` (selalu `pending` saat dibuat) |
+| `createdAt` | String | Waktu ISO 8601 UTC, dibuat server |
 
-- `POST` hanya menerima `customerName`, `item`, dan `quantity`.
-- `PUT` menerima sebagian dari `customerName`, `item`, `quantity`, dan `status` (minimal satu).
-- Field lain ditolak dengan `400`.
+**Contoh permintaan:**
+
+```bash
+source .env
+curl -X POST "$API_URL/orders" -H "X-Api-Key: $KEY_PEMBELI" \
+  -H "Content-Type: application/json" \
+  -d '{"customerName":"Budi","item":"Nasi goreng","quantity":2}'
+
+curl "$API_URL/orders/<orderId>" -H "X-Api-Key: $KEY_PEMBELI"
+
+curl -X PUT "$API_URL/orders/<orderId>" -H "X-Api-Key: $KEY_PEMBELI" \
+  -H "Content-Type: application/json" -d '{"status":"done"}'
+
+curl -X DELETE "$API_URL/orders/<orderId>" -H "X-Api-Key: $KEY_PEMBELI"
+```
+
+## 4. Langkah deployment
+
+Semua langkah dijalankan dari AWS CloudShell di region `us-east-1`. CloudShell sudah berisi `aws`, `zip`, `openssl`, dan `curl`, jadi tidak perlu instalasi tambahan.
+
+1. Mulai sesi AWS Academy Sandbox, buka AWS Console, pastikan region **us-east-1**, lalu buka **CloudShell**.
+2. Ambil kode dari GitHub:
+   `git clone https://github.com/AmeliaOchaM/simple-orders.git && cd simple-orders`
+3. Jalankan deploy: `bash scripts/deploy.sh`. Skrip ini aman dijalankan berulang dan melakukan:
+   1. membuat kunci API acak (atau memakai kunci lama di `.env`);
+   2. `cloudformation deploy` stack `simple-orders` dengan parameter NoEcho `KeyPembeli`;
+   3. zip folder `src/` lalu `aws lambda update-function-code`;
+   4. `aws lambda invoke` dengan `{"action":"setupDatabase"}` untuk membuat tabel `orders`;
+   5. menyimpan `KEY_PEMBELI` dan `API_URL` ke file `.env` (tidak masuk Git).
+4. Verifikasi:
+   - `bash scripts/test-api.sh` (harap 10 OK, 0 GAGAL)
+   - `bash scripts/test-persistence.sh` (harap HASIL: LULUS)
+   - `bash scripts/test-failure-recovery.sh` (harap HASIL: LULUS)
+5. Buka `API_URL` di browser, lalu tempel kunci dari `grep KEY_PEMBELI .env` ke kolom Kunci API. Jangan bagikan kunci ini.
+
+```bash
+git clone https://github.com/AmeliaOchaM/simple-orders.git && cd simple-orders
+bash scripts/deploy.sh                 # buat/update stack, unggah kode, siapkan tabel
+bash scripts/test-api.sh               # 10 OK, 0 GAGAL
+bash scripts/test-persistence.sh       # HASIL: LULUS
+bash scripts/test-failure-recovery.sh  # HASIL: LULUS
+```
+
+Detail langkah, verifikasi, rollback, dan skenario persistensi ada di [docs/deployment-plan.md](docs/deployment-plan.md).
+
+## 5. Langkah cleanup
+
+Jalankan setelah demo dan sebelum sesi sandbox berakhir, supaya tidak ada resource dan kredensial yang tertinggal.
+
+1. Hapus semua resource: `bash scripts/teardown.sh`. Skrip ini memanggil OrdersFn dengan `{"action":"deleteDatabase"}` untuk menghapus tabel `orders`, lalu menghapus stack `simple-orders` (Lambda, Function URL, dan izin) dan menunggu sampai selesai.
+2. Pastikan sudah bersih:
+   - `aws cloudformation describe-stacks --stack-name simple-orders` (harap: stack tidak ada)
+   - `aws dynamodb list-tables` (harap: tidak ada tabel `orders`)
+3. Hapus kredensial dan file sementara di CloudShell: `rm -f .env && rm -rf out build`.
+4. Opsional: `RETAIN=true bash scripts/teardown.sh` hanya menghapus stack dan menyimpan tabel, sehingga deploy ulang memakai data yang sama.
+
+```bash
+bash scripts/teardown.sh                                        # hapus tabel + stack
+aws cloudformation describe-stacks --stack-name simple-orders  # harap: does not exist
+aws dynamodb list-tables                                        # harap: tanpa "orders"
+rm -f .env && rm -rf out build                                  # hapus kunci & file sementara
+```
+
+---
 
 ## Keamanan dan observability
 
@@ -143,28 +219,6 @@ docs/deployment-plan.md     rencana deploy, verifikasi, rollback, persistensi
 docs/testing-evidence.md    daftar bukti pengujian (screenshot dan output)
 docs/demo-script.md         naskah video demo 3-5 menit
 ```
-
-## Deploy (AWS CloudShell, us-east-1)
-
-```bash
-git clone <url-repo> simple-orders && cd simple-orders
-bash scripts/deploy.sh               # aman dijalankan berulang
-bash scripts/test-api.sh             # harap: 10 OK, 0 GAGAL
-bash scripts/test-persistence.sh     # harap: HASIL: LULUS
-bash scripts/test-failure-recovery.sh  # harap: HASIL: LULUS
-grep KEY_PEMBELI .env                # kunci untuk halaman web (jangan dibagikan)
-```
-
-Buka `API_URL` di browser lalu tempel `KEY_PEMBELI`.
-
-Untuk membongkar:
-
-```bash
-bash scripts/teardown.sh               # hapus tabel (beserta data) + stack
-RETAIN=true bash scripts/teardown.sh   # simpan tabel; deploy ulang -> data tetap ada
-```
-
-Detail langkah, verifikasi, rollback, dan skenario persistensi ada di [docs/deployment-plan.md](docs/deployment-plan.md).
 
 ## Tes lokal
 
